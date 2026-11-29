@@ -58,6 +58,9 @@ ANSWER_HITS = 60
 # Where a plan step's text goes when the filer picked no note for it. A folder, not the
 # inbox note: the inbox keeps one-line reminders, and this is a page of research.
 CARRIERS = ("note", "append", "update", "rewrite")
+# A task line's date and its leading time: which reminder is its, and what changed.
+_TASK_DUE = re.compile(r"📅\s*(\d{4}-\d{2}-\d{2})")
+_TASK_TIME = re.compile(r"^(\d{1,2})[:.](\d{2})\s")
 # A plan step's inputs, each: what the steps it needs produced, cut so one big search cannot
 # crowd the rest out of the prompts.
 MAX_INPUT = 6_000
@@ -120,6 +123,9 @@ class VaultTurn:
     asked: bool = False
     # Reminders this turn set (app/reminders/): Undo cancels them.
     reminders: list[int] = field(default_factory=list)
+    # Reminders this turn moved along with their tasks, as they were before: Undo puts them
+    # back (id, text, due_at, start_at, repeat).
+    moved: list[dict] = field(default_factory=list)
     # The answer to a question, as words alone — what a later «save this» saves.
     said: str = ""
     # An answer built from dates rather than from words: the agenda (see app/vault/agenda.py).
@@ -362,29 +368,82 @@ class VaultPipeline:
                 continue
             now_is = VaultAction(**new[0])
             text = fixing.words(now_is) or reminder.text
-            at = reminder.due_at.astimezone(now.tzinfo)
-            day = now_is.due if now_is.due and now_is.due != old.due else ""
+            day =now_is.due if now_is.due and now_is.due != old.due else ""
             task = now_is.action == "task"
             clock = now_is.time if task and now_is.time and now_is.time != old.time else ""
             rule = now_is.repeat if task and now_is.repeat != old.repeat else None
-            if text == reminder.text and not day and not clock and rule is None:
-                continue
-            moment = None
-            if day or clock or rule is not None:
-                repeat = reminder.repeat if rule is None else rule
-                clock = clock or at.strftime("%H:%M")
-                moment = timing.first_due(day or at.date().isoformat(), clock, repeat, now)
-                if moment is None:
-                    asked = timing.asked_for(day or at.date().isoformat(), clock, now)
-                    lines.append(texts.FIX_REMINDER_PAST.format(
-                        when=timing.when(asked, now.date()), text=reminder.text))
-                    continue
-            self._reminders.update(reminder.id, text, moment, rule)
-            shown = moment or at
-            lines.append(texts.REMIND_SET.format(
-                when=timing.label(shown, reminder.repeat if rule is None else rule,
-                                  now.date()), text=text))
+            line = self._carry(reminder, text, day, clock, rule, now)
+            if line:
+                lines.append(line)
         return lines
+
+    def _carry(self, reminder: Reminder, text: str, day: str, clock: str,
+               rule: str | None, now: datetime) -> str:
+        """A reminder given its task's new words, day, time of day and repeat (each only when
+        it changed): the reply's line about it, "" when nothing changed."""
+        assert self._reminders is not None
+        at = reminder.due_at.astimezone(now.tzinfo)
+        if text == reminder.text and not day and not clock and rule is None:
+            return ""
+        moment = None
+        if day or clock or rule is not None:
+            repeat = reminder.repeat if rule is None else rule
+            clock = clock or at.strftime("%H:%M")
+            moment = timing.first_due(day or at.date().isoformat(), clock, repeat, now)
+            if moment is None:
+                asked = timing.asked_for(day or at.date().isoformat(), clock, now)
+                return texts.FIX_REMINDER_PAST.format(when=timing.when(asked, now.date()),
+                                                      text=reminder.text)
+        self._reminders.update(reminder.id, text, moment, rule)
+        return texts.REMIND_SET.format(
+            when=timing.label(moment or at, reminder.repeat if rule is None else rule,
+                              now.date()), text=text)
+
+    def _carried(self, written: list[VaultAction], pending: list[Reminder],
+                 turn: VaultTurn) -> list[str]:
+        """Tasks changed by an ordinary message take their reminders along: a reminder set
+        with a task has its words, and of two with the same words the one on the task's day
+        is its. What each was before goes into the turn, for Undo."""
+        if self._reminders is None:
+            return []
+        now = self._local()
+        lines: list[str] = []
+        used: set[int] = set()
+        for action in written:
+            old_words = mdedit.task_words(action.task).casefold()
+            old_due = _TASK_DUE.search(action.task)
+            m = _TASK_TIME.match(action.task)
+            old_time = f"{int(m.group(1)):02d}:{m.group(2)}" if m else ""
+            same = [r for r in pending if r.id not in used
+                    and r.text.strip().casefold() == old_words]
+            if old_due:
+                same = [r for r in same
+                        if r.due_at.astimezone(now.tzinfo).date().isoformat()
+                        == old_due.group(1)]
+            if len(same) != 1:  # none, or a guess between two
+                continue
+            reminder = same[0]
+            used.add(reminder.id)
+            day = action.due if action.due and (not old_due or action.due != old_due.group(1)) \
+                else ""
+            clock = action.time if action.time and action.time != old_time else ""
+            line = self._carry(reminder, action.words or reminder.text, day, clock, None, now)
+            if line:
+                turn.moved.append({"id": reminder.id, "text": reminder.text,
+                                   "due_at": reminder.due_at.isoformat(),
+                                   "start_at": reminder.start_at.isoformat(),
+                                   "repeat": reminder.repeat})
+                lines.append(line)
+        return lines
+
+    def put_back_reminders(self, before: list[dict]) -> None:
+        """Undo of a turn that moved reminders along with their tasks."""
+        if self._reminders is not None:
+            for was in before:
+                self._reminders.put_back(int(was["id"]), str(was["text"]),
+                                         datetime.fromisoformat(was["due_at"]),
+                                         datetime.fromisoformat(was["start_at"]),
+                                         str(was.get("repeat", "")))
 
     def _reminded(self, actions: list[VaultAction], chat: ChatRef | None,
                   pending: list[Reminder], turn: VaultTurn) -> list[VaultAction]:
@@ -678,6 +737,15 @@ class VaultPipeline:
         if failed and not turn.writes:
             turn.error = turn.error or failed[0]
             return turn
+        changed = [VaultAction(**w.undo.action) for w in turn.writes
+                   if w.kind == "update" and w.undo is not None and w.undo.action
+                   and w.undo.action.get("task") and any(
+                       w.undo.action.get(k) for k in ("words", "due", "time"))]
+        if changed and pending:
+            carried = await asyncio.to_thread(self._carried, changed, pending, turn)
+            if carried:
+                said = "\n".join(carried)
+                turn.answer = f"{turn.answer}\n{said}".strip() if turn.answer else said
         if failed:
             turn.remark = "; ".join(
                 r for r in (turn.remark, texts.VAULT_SOME_FAILED.format(n=len(failed))) if r)
@@ -833,6 +901,7 @@ class VaultPipeline:
                 if sub_turn is not None:
                     merged.writes += sub_turn.writes
                     merged.reminders += sub_turn.reminders
+                    merged.moved += sub_turn.moved
                     merged.prompt_tokens += sub_turn.prompt_tokens
                     merged.output_tokens += sub_turn.output_tokens
                     who = who or sub_turn.who

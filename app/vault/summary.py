@@ -98,10 +98,15 @@ def update(action, today: date) -> str:
     parts = []
     if action.task:
         target = f"«{_cut(action.task, MAX_QUOTE)}»"
+        became = [f"«{_cut(action.words, MAX_QUOTE)}»"] if action.words else []
+        if action.time:
+            became.append(f"🕒 {action.time}")
+        if action.due and (day := when(action.due, today)):
+            became.append(f"📅 {day}")
         if action.done is True:
             parts.append(f"✓ {target}")
-        elif action.due and (day := when(action.due, today)):
-            parts.append(f"{target} → 📅 {day}")
+        elif became:
+            parts.append(f"{target} → {' '.join(became)}")
         elif action.done is False:
             parts.append(texts.VAULT_SUM_REOPENED.format(task=target))
     for key, value in list(action.props.items())[:MAX_PROPS]:

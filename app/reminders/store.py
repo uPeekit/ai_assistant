@@ -129,6 +129,16 @@ class ReminderStore:
                 "AND sent_at IS NULL", (*args, reminder_id))
             return cur.rowcount == 1
 
+    def put_back(self, reminder_id: int, text: str, due_at: datetime, start_at: datetime,
+                 repeat: str) -> bool:
+        """A pending reminder as it was before a change (Undo). True when it was pending."""
+        with self._lock, self._conn:
+            cur = self._conn.execute(
+                "UPDATE reminders SET text = ?, due_at = ?, start_at = ?, repeat = ? "
+                "WHERE id = ? AND cancelled = 0 AND sent_at IS NULL",
+                (text, _iso(due_at), _iso(start_at), repeat, reminder_id))
+            return cur.rowcount == 1
+
     def cancel(self, reminder_id: int) -> bool:
         """True when it was pending and is now cancelled."""
         with self._lock, self._conn:

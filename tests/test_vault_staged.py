@@ -193,6 +193,73 @@ async def test_a_task_moved_to_another_time_gets_that_time():
                         "task": "платить счета #home 📅 2026-09-15"}]
 
 
+VIEWINGS = ["16:30 просмотр квартиры 📅 2026-11-30", "16:30 просмотр квартиры 📅 2026-12-01"]
+VIEWINGS_SAID = ("добавь к напоминаниям о просмотре квартир: на завтра допиши адрес садовая 10, "
+                 "на вторник допиши адрес лесная 28")
+
+
+async def test_a_change_rewords_several_tasks_each_with_what_was_said_of_it():
+    """e393: two viewings of the same words a day apart, an address for each. The change
+    stage could pick one task and only move or tick it, so the message went to the inbox."""
+    script = Script(
+        INTENT_PROMPT={"intent": "change"}, CHANGE_PROMPT={"target": "o1", "also": ["o2"]},
+        CHANGE_TASK_PROMPT=[
+            {"due": "", "time": "", "done": False, "text": "просмотр квартиры, Садовая 10"},
+            {"due": "", "time": "", "done": False, "text": "просмотр квартиры, Лесная 28"}])
+
+    actions, _, _ = await StagedFiler(script, "haiku").file(
+        VIEWINGS_SAID, ctx(today="2026-11-29", weekday="воскресенье", open_tasks=VIEWINGS))
+
+    assert actions == [
+        {"action": "update", "note": "Задачи", "task": VIEWINGS[0],
+         "words": "просмотр квартиры, Садовая 10"},
+        {"action": "update", "note": "Задачи", "task": VIEWINGS[1],
+         "words": "просмотр квартиры, Лесная 28"}]
+    asked = [c for name, _, c in script.asked if name == "CHANGE_TASK_PROMPT"]
+    assert VIEWINGS[0] in asked[0] and VIEWINGS[1] in asked[1]  # each asked about its own
+    assert all("2026-11-30" in c for c in asked)  # with the week, to tell «завтра» apart
+    # The task's own day by name: «на вторник» is the one on a Tuesday.
+    assert f"{VIEWINGS[0]} (пн)" in asked[0] and f"{VIEWINGS[1]} (вт)" in asked[1]
+
+
+async def test_reworded_task_keeps_the_case_of_its_old_words():
+    script = Script(
+        INTENT_PROMPT={"intent": "change"}, CHANGE_PROMPT={"target": "o1", "also": []},
+        CHANGE_TASK_PROMPT={"due": "", "time": "", "done": False,
+                            "text": "Просмотр квартиры, Садовая 10"})
+
+    actions, _, _ = await StagedFiler(script, "haiku").file(
+        VIEWINGS_SAID, ctx(today="2026-11-29", weekday="воскресенье", open_tasks=VIEWINGS))
+
+    assert actions[0]["words"] == "просмотр квартиры, Садовая 10"
+
+
+async def test_new_words_for_a_task_are_the_users_or_the_tasks_own():
+    """A street the user never said is not written into their task."""
+    script = Script(
+        INTENT_PROMPT={"intent": "change"}, CHANGE_PROMPT={"target": "o1", "also": []},
+        CHANGE_TASK_PROMPT={"due": "", "time": "", "done": False,
+                            "text": "просмотр квартиры, Пярну 5"})
+
+    actions, _, _ = await StagedFiler(script, "haiku").file(
+        VIEWINGS_SAID, ctx(today="2026-11-29", weekday="воскресенье", open_tasks=VIEWINGS))
+
+    assert [a["action"] for a in actions] == ["inbox"]
+
+
+async def test_one_task_of_several_changed_leaves_the_rest_alone_and_nothing_in_the_inbox():
+    script = Script(
+        INTENT_PROMPT={"intent": "change"}, CHANGE_PROMPT={"target": "o1", "also": ["o2"]},
+        CHANGE_TASK_PROMPT=[
+            {"due": "", "time": "", "done": False, "text": "просмотр квартиры, Садовая 10"},
+            {"due": "", "time": "", "done": False, "text": ""}])
+
+    actions, _, _ = await StagedFiler(script, "haiku").file(
+        VIEWINGS_SAID, ctx(today="2026-11-29", weekday="воскресенье", open_tasks=VIEWINGS))
+
+    assert [(a["action"], a.get("task")) for a in actions] == [("update", VIEWINGS[0])]
+
+
 async def test_groceries_keep_only_names_the_user_said_short_ones_included():
     script = Script(INTENT_PROMPT={"intent": "add"}, TARGET_PROMPT={"target": "g"},
                     GROCERY_PROMPT={"names": ["сыр", "молоко", "масло"]})

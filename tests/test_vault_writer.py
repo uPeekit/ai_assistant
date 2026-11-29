@@ -149,6 +149,24 @@ def test_set_task_puts_a_time_in_front_replacing_the_one_there():
     assert mdedit.with_time("13 тервисеконтроль", "08:00") == "08:00 13 тервисеконтроль"
 
 
+def test_set_task_rewords_keeping_its_time_tags_and_dates():
+    text = "- [ ] 16:30 просмотр квартиры #personal 📅 2026-11-30 🔁 every week\n"
+    out = mdedit.set_task(text, 0, words="просмотр квартиры, Садовая 10")
+    assert out == ("- [ ] 16:30 просмотр квартиры, Садовая 10 #personal 📅 2026-11-30 "
+                   "🔁 every week\n")
+    # New words that bring their own time: the time stays one, in front.
+    out = mdedit.set_task(text, 0, words="17:00 просмотр", time="17:00")
+    assert out.startswith("- [ ] 17:00 просмотр #personal")
+
+
+def test_update_rewords_a_task(writer, index):
+    write = writer.run(VaultAction(action="update", note=texts.VAULT_TASKS_NOTE,
+                                    task="платить счета #home 📅 2026-09-15",
+                                    words="платить счета за свет"))
+    assert "- [ ] платить счета за свет #home 📅 2026-09-15" in index.read(write.path)
+    assert write.kind == "update" and "платить счета за свет" in write.detail
+
+
 def test_replace_section_and_set_props():
     text = "---\nstatus: To read\n---\n\n## Итог\n\nстарое\n"
     assert "новое" in mdedit.replace_section(text, "Итог", ["новое"])

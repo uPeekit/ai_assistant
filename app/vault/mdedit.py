@@ -19,6 +19,8 @@ _DUE = re.compile(r"📅\s*\d{4}-\d{2}-\d{2}")
 # A time leading a task's words, as the user writes one: "17:30 view the flat",
 # "9.20 dentist". The Tasks plugin has no time of its own; the words carry it.
 _TIME = re.compile(r"^\d{1,2}[:.]\d{2}\s+")
+# Where a task's words end: its tags, dates and markers follow.
+TAIL = re.compile(r"\s(?:#[^\s#]|[📅🔁✅❌⏳🛫➕⏫🔼🔽⏬])")
 DONE = "x"
 OPEN = " "
 
@@ -185,16 +187,36 @@ def with_time(words: str, time: str) -> str:
     return f"{time} {_TIME.sub('', words)}".strip() if time else words
 
 
+def reworded(rest: str, words: str) -> str:
+    """A task's text with new words: its leading time, tags, dates and markers stay. A time
+    the new words lead with is dropped: the line's time is set on its own."""
+    words = _TIME.sub("", words.strip())
+    if not words:
+        return rest
+    m = TAIL.search(rest)
+    head, tail = (rest[:m.start()], rest[m.start():]) if m else (rest, "")
+    leading = _TIME.match(head)
+    return f"{leading.group(0) if leading else ''}{words}{tail}"
+
+
+def task_words(rest: str) -> str:
+    """A task's words alone: no leading time, tags, dates or markers."""
+    m = TAIL.search(rest)
+    return _TIME.sub("", (rest[:m.start()] if m else rest).strip()).strip()
+
+
 def set_task(text: str, line_no: int, *, checked: bool | None = None,
-             due: str | None = None, time: str = "") -> str:
-    """Tick, untick, re-date or re-time one tick box, leaving everything else on the line
-    alone."""
+             due: str | None = None, time: str = "", words: str = "") -> str:
+    """Tick, untick, re-date, re-time or reword one tick box, leaving everything else on the
+    line alone."""
     props, body = frontmatter.split(text)
     lines = _lines(body)
     m = _TASK.match(lines[line_no])
     if m is None:
         return text
     indent, marker, mark, rest = m.groups()
+    if words:
+        rest = reworded(rest, words)
     if checked is not None:
         mark = DONE if checked else OPEN
     if due is not None:

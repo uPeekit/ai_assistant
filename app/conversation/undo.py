@@ -20,6 +20,9 @@ class UndoRecord(BaseModel):
     vault: list[VaultUndo] = []
     # Reminders the turn set (app/reminders/): Undo cancels them.
     reminders: list[int] = []
+    # Reminders the turn moved along with their tasks, as they were (app/vault/pipeline.py):
+    # Undo puts them back.
+    moved: list[dict] = []
     # An old plan's writes, one record each.
     batch: list[UndoRecord] = []
 

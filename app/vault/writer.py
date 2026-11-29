@@ -55,6 +55,8 @@ class VaultAction(BaseModel):
     countdown: bool = False
     done: bool | None = None
     task: str = ""
+    # update of a task: its new words (its time, tags and dates stay; app/vault/mdedit.py)
+    words: str = ""
     # A question about dates: a day or a range to look at, and which kind of answer is wanted
     # ("day" = what is planned then, "now" = what to start with).
     due_from: str = ""
@@ -440,7 +442,8 @@ class VaultWriter:
             line = mdedit.find_task(text, action.task or action.text or note.name)
             if line is not None:
                 text = mdedit.set_task(text, line, checked=action.done,
-                                        due=action.due or None, time=action.time)
+                                        due=action.due or None, time=action.time,
+                                        words=action.words)
                 changed = True
         if action.heading and action.body:
             replaced = mdedit.replace_section(text, action.heading, action.body)

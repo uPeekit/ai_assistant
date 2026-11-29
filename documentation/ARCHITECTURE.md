@@ -815,6 +815,14 @@ minutes runs the admin page's rules (`data/reminder_rules.json`: N days before n
 property or tasks with a tag, to a chat), each item once per due moment (`reminder_fired`),
 reading a group's vault through its scope. Groups need the `remind` right.
 
+A change to tasks already there (the `change` intent; «добавь к напоминаниям …» is one too) picks
+one task and, in `also`, any others the same message changes; each is then asked about on its
+own (`CHANGE_TASK_PROMPT`, the task shown with its weekday), for a new date, time, done, or new
+words (`update.words`: the line keeps its time, tags and dates; words neither said nor the
+task's own are refused). The written task takes its reminder along (`_carried`): the pending
+one with its words, and of two with the same words the one on its day — never a guess between
+two. What each was before goes into `UndoRecord.moved`, and Undo puts it back.
+
 **Google sources** (`app/google/`, the admin page's «Источники», `data/sources.json`). A
 question may also be answered from Google Docs, Sheets, Forms and folders,
 read-only. Each source carries the chats that may use it, how a document is cut into sections

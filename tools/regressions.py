@@ -36,6 +36,11 @@ documents). `cases.yaml` there holds the cases:
       fix: not at 18, at 19            # its writes, and the reminders still pending
       expect: {contains: ["19:00"], absent: ["18:00"], reminders: 1}
 
+    - id: reminder-reworded            # a later message about what the first one set
+      text: remind me tomorrow at 18 to view the flat
+      then: add the address Mahtra 10 to that reminder   # judged on this one's reply
+      expect: {contains: ["Mahtra 10"], reminders: 1}
+
     - id: report-still-running        # a watched folder's file: reported now, or waiting?
       kind: folder
       files: [2026-10-21_1300.md]      # under data/eval/regressions/files/
@@ -246,6 +251,11 @@ async def _turn(case: dict, models: Models, work: Path, copies: Path,
             fixed = await pipe.fix(str(case["text"]), str(case["fix"]), turn.undos,
                                    turn.reminders)
             return (fixed.reply_line(), [w.kind for w in fixed.writes],
+                    len(store.pending(chat.chat_id)))
+        if case.get("then"):
+            # A later message about what the first one wrote: judged on its own reply.
+            then = await pipe.handle(str(case["then"]), chat=chat)
+            return (then.reply_line(), [w.kind for w in then.writes],
                     len(store.pending(chat.chat_id)))
     finally:
         await base.aclose()

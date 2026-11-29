@@ -613,6 +613,8 @@ class Orchestrator:
         if record.reminders:
             # Cancelled whatever happens to the files: a reminder nobody wants must not fire.
             self._vault.cancel_reminders(record.reminders)
+        if record.moved:
+            self._vault.put_back_reminders(record.moved)
         left: list[str] = []
         if vault_undos:
             try:
@@ -690,18 +692,20 @@ class Orchestrator:
                       error=result.error or None,
                       prompt_tokens=result.prompt_tokens, output_tokens=result.output_tokens)
         if result.undos or result.reminders:
-            execution_id = self._add_execution(turn, result.undos, result.reminders)
+            execution_id = self._add_execution(turn, result.undos, result.reminders,
+                                               moved=getattr(result, "moved", []))
             reply = replace(reply, buttons=_vault_buttons(execution_id), undo_id=execution_id)
         line = result.reply_line()
         return replace(reply, text=f"{reply.text}\n{line}".strip()) if line else reply
 
     def _add_execution(self, turn: _Turn, undos: list[VaultUndo],
-                       reminders: list[int] | None) -> int:
+                       reminders: list[int] | None, *, moved: list[dict] | None = None) -> int:
         """A row for Undo and Fix to find. Its window is measured from the write, not from when
         the message arrived: a web search can spend minutes before anything is written."""
         turn.execution_id = self._store.add_execution(
             turn.event_id, turn.chat_id, None,
-            UndoRecord(vault=undos, reminders=list(reminders or [])).model_dump_json(),
+            UndoRecord(vault=undos, reminders=list(reminders or []),
+                       moved=list(moved or [])).model_dump_json(),
             self._clock() + timedelta(seconds=self._s.undo_window_s),
         )
         return turn.execution_id

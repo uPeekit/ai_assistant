@@ -41,6 +41,7 @@ from app.llm.prompts import MAKE_WORDS, WEB_WORDS, links_section
 from app.pointing import points_back
 from app.reminders import repeat as repeat_rules
 from app.vault import fix as fixing
+from app.vault import mdedit
 from app.vault.filer import GROCERY_LIST, GUIDE_LINK, MEDIA, FilerError, VaultContext
 from app.vault.index import related
 from app.vault.writer import VaultAction
@@ -69,6 +70,7 @@ MAX_LOOKUP = 30
 MAX_TITLE = 120
 TASKS, GROCERIES, DIARY, INBOX, NONE = "t", "g", "d", "x", "none"
 _ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_TASK_DATE = re.compile(r"📅\s*(\d{4}-\d{2}-\d{2})")
 _CLOCK = re.compile(r"^(\d{1,2})[:.](\d{2})$")
 _STRING = {"type": "string"}
 _STRINGS = {"type": "array", "items": _STRING}
@@ -1029,28 +1031,56 @@ class _Run:
         choices = {**{k: P.TASK_LINE.format(line=v) for k, v in tasks.items()},
                    **{k: P.NOTE_LINE.format(name=v) for k, v in notes.items()},
                    NONE: P.KEY_NONE}
+        task_keys = list(tasks) or [NONE]
         answer = await self._ask(
-            P.CHANGE_PROMPT, _obj({"target": _enum(choices)}),
+            P.CHANGE_PROMPT, _obj({"target": _enum(choices),
+                                   "also": {"type": "array", "items": _enum(task_keys)}}),
             P.message(P.section(P.H_CHOICES, P.keyed(choices)), text=text))
         key = str(answer.get("target", ""))
         self.trail.append(key or "?")
         if key in tasks:
-            return await self._change_task(text, tasks[key])
+            # One message about several tasks ("add this to tomorrow's, that to Tuesday's"):
+            # each is asked about on its own, with what the message says of that one.
+            keys = list(dict.fromkeys([key, *(str(k) for k in answer.get("also") or [])]))
+            changes = await asyncio.gather(*(self._change_task(text, tasks[k])
+                                             for k in keys if k in tasks))
+            done = [c for c in changes if c is not None]
+            return done or [self._inbox(text)]
         if key in notes:
             return await self._change_note(text, notes[key])
         return [self._inbox(text)]
 
-    async def _change_task(self, text: str, line: str) -> list[dict]:
+    async def _change_task(self, text: str, line: str) -> dict | None:
+        """The change to one task, None when nothing usable was said about it."""
+        # The task's day by name beside its date: of two viewings, "on Tuesday" was taken for
+        # tomorrow's as well, the model counting weekdays itself.
+        shown = line
+        dated = _TASK_DATE.search(line)
+        if dated:
+            with suppress(ValueError):
+                day = date.fromisoformat(dated.group(1))
+                shown = f"{line} ({texts.VAULT_WEEKDAYS_SHORT[day.weekday()]})"
         answer = await self._ask(
             P.CHANGE_TASK_PROMPT,
-            _obj({"due": _STRING, "time": _STRING, "done": {"type": "boolean"}}),
-            P.message(self._today(), P.section(P.H_TASK, line),
+            _obj({"due": _STRING, "time": _STRING, "done": {"type": "boolean"},
+                  "text": _STRING}),
+            P.message(self._today(), P.section(P.H_TASK, shown),
                       P.section(P.H_INPUTS, self.ctx.inputs), text=text))
         gate = self._gate(text, "")
         due, time = gate.date(answer.get("due")), gate.clock(answer.get("time"))
         done = answer.get("done") is True
-        if not (due or time or done):
-            return [self._inbox(text)]
+        words = str(answer.get("text", "")).strip()
+        old = mdedit.task_words(line)
+        if old and words.casefold().startswith(old.casefold()):
+            # The task's own words as they were written: they came back capitalised.
+            words = old + words[len(old):]
+        # New words come from the message or from the task itself: an address the user never
+        # said is not written into their task.
+        if words and (words.casefold() == old.casefold()
+                      or not _Gate(f"{self.ctx.source or text}\n{line}", "").said(words)):
+            words = ""
+        if not (due or time or done or words):
+            return None
         action: dict = {"action": "update", "note": self.ctx.tasks_note, "task": line}
         if due:
             action["due"] = due
@@ -1058,7 +1088,9 @@ class _Run:
             action["time"] = time
         if done:
             action["done"] = True
-        return [action]
+        if words:
+            action["words"] = words
+        return action
 
     async def _change_note(self, text: str, note: str) -> list[dict]:
         ctx = self.ctx

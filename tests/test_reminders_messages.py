@@ -316,3 +316,91 @@ async def test_one_message_sets_each_of_its_reminders(setup):
     assert sorted(r.text for r in store.pending(42)) == ["заняться выводами",
                                                          "заняться дизайном шагомера"]
     assert len(turn.reminders) == 2 and len(turn.writes) == 2
+
+
+VIEWINGS = ("## дом\n\n- [ ] 16:30 просмотр квартиры 📅 2026-10-16\n"
+            "- [ ] 16:30 просмотр квартиры 📅 2026-10-20\n")
+
+
+def reword(first: dict, second: dict) -> Script:
+    blank = {"due": "", "time": "", "done": False, "text": ""}
+    return Script(INTENT_PROMPT={"intent": "change"},
+                  CHANGE_PROMPT={"target": "o1", "also": ["o2"]},
+                  CHANGE_TASK_PROMPT=[{**blank, **first}, {**blank, **second}])
+
+
+async def test_changed_tasks_take_their_reminders_along_and_undo_puts_them_back(setup):
+    """e393: «добавь к напоминаниям о просмотре квартир …» — two viewings of the same words,
+    a reminder for each. A task's reminder is the one with its words on its day."""
+    index, store = setup
+    (index.root / f"{texts.VAULT_TASKS_NOTE}.md").write_text(VIEWINGS, encoding="utf-8")
+    index.refresh()
+    friday = store.add(42, 1, "просмотр квартиры", local(2026, 10, 16, 16, 30))
+    tuesday = store.add(42, 1, "просмотр квартиры", local(2026, 10, 20, 16, 30))
+    elsewhere = store.add(99, 1, "просмотр квартиры", local(2026, 10, 16, 16, 30))
+    vault = pipe(index, store, reword({"text": "просмотр квартиры, Садовая 10"},
+                                      {"text": "просмотр квартиры, Лесная 28",
+                                       "time": "17:00"}))
+
+    turn = await vault.handle("добавь к напоминаниям о просмотре квартир: на завтра допиши "
+                              "адрес садовая 10, на вторник лесная 28 и в 17:00", chat=ME)
+
+    tasks = index.read(f"{texts.VAULT_TASKS_NOTE}.md")
+    assert "- [ ] 16:30 просмотр квартиры, Садовая 10 📅 2026-10-16" in tasks
+    assert "- [ ] 17:00 просмотр квартиры, Лесная 28 📅 2026-10-20" in tasks
+    now = {r.id: r for r in store.pending()}
+    assert (now[friday].text, now[friday].due_at) == (
+        "просмотр квартиры, Садовая 10", local(2026, 10, 16, 16, 30))
+    assert (now[tuesday].text, now[tuesday].due_at) == (
+        "просмотр квартиры, Лесная 28", local(2026, 10, 20, 17, 0))
+    assert now[elsewhere].text == "просмотр квартиры"  # another chat's is not this one's
+    assert "Лесная 28" in turn.reply_line()
+
+    vault.put_back_reminders(turn.moved)
+    back = {r.id: r for r in store.pending()}
+    assert (back[tuesday].text, back[tuesday].due_at) == (
+        "просмотр квартиры", local(2026, 10, 20, 16, 30))
+    assert back[friday].text == "просмотр квартиры"
+
+
+async def test_a_reminder_shared_by_two_undated_tasks_is_not_guessed(setup):
+    index, store = setup
+    (index.root / f"{texts.VAULT_TASKS_NOTE}.md").write_text(
+        "- [ ] просмотр квартиры\n- [ ] просмотр квартиры #home\n", encoding="utf-8")
+    index.refresh()
+    one = store.add(42, 1, "просмотр квартиры", local(2026, 10, 16, 16, 30))
+    other = store.add(42, 1, "просмотр квартиры", local(2026, 10, 20, 16, 30))
+    vault = pipe(index, store, reword({"text": "просмотр квартиры, Садовая 10"}, {}))
+
+    turn = await vault.handle("к просмотру квартиры допиши адрес садовая 10", chat=ME)
+
+    assert {r.text for r in store.pending() if r.id in (one, other)} == {"просмотр квартиры"}
+    assert turn.moved == []
+
+
+async def test_undo_of_a_changed_task_puts_its_reminder_back(staged_bot):  # noqa: F811
+    store = ReminderStore(staged_bot.db)
+    staged_bot.vault._reminders = store
+    staged_bot.vault._zone = TZ
+    tasks = staged_bot.index.root / f"{texts.VAULT_TASKS_NOTE}.md"
+    tasks.write_text("- [ ] 16:30 просмотр квартиры 📅 2026-09-23\n", encoding="utf-8")
+    staged_bot.index.refresh()
+    rid = store.add(CHAT, USER, "просмотр квартиры", local(2026, 9, 23, 16, 30))
+    staged_bot.script.answers.update(
+        INTENT_PROMPT={"intent": "change"}, CHANGE_PROMPT={"target": "o1", "also": []},
+        CHANGE_TASK_PROMPT={"due": "", "time": "18:00", "done": False,
+                            "text": "просмотр квартиры, Садовая 10"})
+
+    reply = await staged_bot.orch.handle_text(
+        CHAT, USER, "к просмотру квартиры допиши адрес садовая 10 и перенеси на 18:00")
+    [moved] = store.pending(CHAT)
+    assert (moved.text, moved.due_at) == ("просмотр квартиры, Садовая 10",
+                                          local(2026, 9, 23, 18, 0))
+
+    undone = await staged_bot.orch.handle_callback(CHAT, USER, f"u:{reply.undo_id}")
+    assert undone.text == texts.UNDONE
+    [back] = store.pending(CHAT)
+    assert (back.id, back.text, back.due_at) == (rid, "просмотр квартиры",
+                                                 local(2026, 9, 23, 16, 30))
+    assert "- [ ] 16:30 просмотр квартиры 📅 2026-09-23" in tasks.read_text(encoding="utf-8")
+    store.close()
