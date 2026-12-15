@@ -129,6 +129,20 @@ async def test_a_message_without_a_link_is_not_looked_at(harness):
     assert not await run(harness, _msg(harness.bot, GROUP, MEMBER, text="просто текст"))
 
 
+async def test_a_share_link_in_the_group_is_fetched(harness):
+    text = "https://www.instagram.com/share/BBKnsIr8e1"
+    assert await run(harness, _msg(harness.bot, GROUP, MEMBER, text=text))
+    assert harness.instagram.asked == ["share/BBKnsIr8e1"]
+
+
+async def test_an_instagram_link_of_no_known_shape_is_logged_not_fetched(harness, caplog):
+    caplog.set_level("INFO")
+    text = "https://www.instagram.com/stories/someone/3781234567890123456"
+    assert not await run(harness, _msg(harness.bot, GROUP, MEMBER, text=text))
+    assert harness.instagram.asked == []
+    assert "no known shape" in caplog.text and "someone" not in caplog.text
+
+
 async def test_a_post_that_could_not_be_fetched_leaves_no_trace(harness):
     harness.instagram.posts = {}
     assert await run(harness, _msg(harness.bot, GROUP, MEMBER, text=LINK))

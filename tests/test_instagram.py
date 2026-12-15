@@ -26,6 +26,14 @@ def test_links_are_found_in_any_shape_each_once():
     assert codes("") == []
 
 
+def test_a_share_link_is_found_as_its_token_to_follow():
+    # The app's share button: a token that Instagram redirects to the post, not the post's code.
+    assert codes("https://www.instagram.com/share/BBKnsIr8e1") == ["share/BBKnsIr8e1"]
+    assert codes("глянь instagram.com/share/reel/BAabc123XYZ/") == ["share/BAabc123XYZ"]
+    assert codes("https://www.instagram.com/share/p/BAabc123XYZ?igsh=x") == ["share/BAabc123XYZ"]
+    assert bare("https://www.instagram.com/share/BBKnsIr8e1")
+
+
 def test_a_message_of_links_only_is_bare():
     assert bare("https://www.instagram.com/p/DeXghYBkRlW/?mdxt=aGhvN294dWRwcmsz")
     assert bare("  instagram.com/reel/CrUJOHFNEQC/\nhttps://instagram.com/p/AbCdE12345 ")
@@ -141,6 +149,39 @@ async def test_too_big_for_telegram_is_not_downloaded_whole(monkeypatch):
     monkeypatch.setitem(ig.MAX_BYTES, "video", 10)
     web = Web({"https://kk.example/p/R/": (200, MP4, b"x" * 11)})
     assert await Instagram([KK], extract=refuses, client=client(web)).fetch("R") is None
+
+
+SHARE = "https://www.instagram.com/share/BBKnsIr8e1/"
+
+
+def redirects(to: str, web: Web):
+    """Instagram answering the share link with a redirect to `to`; the rest is `web`."""
+    def handler(request):
+        if str(request.url) == SHARE:
+            return httpx.Response(302, headers={"location": to})
+        return web(request)
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+async def test_a_share_link_is_followed_to_its_post():
+    web = Web({"https://cdn.example/reel.mp4": (200, MP4, b"video")})
+    asked: list[str] = []
+
+    def extract(code):
+        asked.append(code)
+        return {"url": "https://cdn.example/reel.mp4"}
+    http = redirects("https://www.instagram.com/reel/Dfed2sOuItu/?lqvp=x", web)
+    post = await Instagram([KK], extract=extract, client=http).fetch("share/BBKnsIr8e1")
+    assert asked == ["Dfed2sOuItu"]
+    assert [i.data for i in post.items] == [b"video"]
+
+
+async def test_a_share_link_that_leads_to_no_post_is_none():
+    asked: list[str] = []
+    http = redirects("https://www.instagram.com/accounts/login/", Web({}))
+    instagram = Instagram([KK], extract=lambda code: asked.append(code), client=http)
+    assert await instagram.fetch("share/BBKnsIr8e1") is None
+    assert asked == []
 
 
 async def test_nothing_anywhere_is_none():

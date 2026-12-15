@@ -27,9 +27,17 @@ import httpx
 
 log = logging.getLogger(__name__)
 
-# A post, a reel or a video, with or without the author's name before it in the path.
-LINK = re.compile(r"(?<![\w.])(?:https?://)?(?:www\.|m\.)?instagram\.com/(?:[\w.]+/)?"
-                  r"(?:p|reels?|tv)/([\w-]{5,})", re.I)
+# A post, a reel or a video, with or without the author's name before it in the path; or the
+# app's share link (/share/<token>, /share/reel/<token>): a token Instagram redirects to the
+# post, not the post's code (group 1 says which).
+LINK = re.compile(r"(?<![\w.])(?:https?://)?(?:www\.|m\.)?instagram\.com/"
+                  r"(?:(share/)(?:(?:p|reels?|tv)/)?|(?:[\w.]+/)?(?:p|reels?|tv)/)"
+                  r"([\w-]{5,})", re.I)
+# Anything on Instagram at all: a link LINK does not know is logged, so a skipped one is seen.
+ANY_LINK = re.compile(r"(?<![\w.])(?:https?://)?(?:[\w-]+\.)?(?:instagram\.com|instagr\.am)/",
+                      re.I)
+# What codes() gives for a share link: the token to follow before the post can be fetched.
+SHARE = "share/"
 # A link with the rest of its address: the share parameters after the post's code.
 _WHOLE = re.compile(LINK.pattern + r"\S*", re.I)
 MAX_LINKS = 3
@@ -61,12 +69,19 @@ class Post:
 
 
 def codes(text: str) -> list[str]:
-    """The posts linked in `text`, each once, in order; at most MAX_LINKS."""
+    """The posts linked in `text`, each once, in order; at most MAX_LINKS. A share link is
+    SHARE + its token: Instagram.fetch follows it to the post."""
     out: list[str] = []
     for m in LINK.finditer(text or ""):
-        if m.group(1) not in out:
-            out.append(m.group(1))
+        code = (m.group(1) or "") + m.group(2)
+        if code not in out:
+            out.append(code)
     return out[:MAX_LINKS]
+
+
+def unknown(text: str) -> bool:
+    """A link to Instagram, but not one to a post: a story, a profile, a shape not seen yet."""
+    return bool(ANY_LINK.search(text or "")) and not codes(text)
 
 
 def bare(text: str) -> bool:
@@ -113,8 +128,13 @@ class Instagram:
         self._client = client
 
     async def fetch(self, code: str) -> Post | None:
-        """The post's items, from Instagram or else the first mirror that has them."""
+        """The post's items, from Instagram or else the first mirror that has them. A share
+        link (SHARE + token) is followed to the post's code first."""
         async with self._http() as http:
+            if code.startswith(SHARE):
+                code = await _follow(http, code[len(SHARE):])
+                if code is None:
+                    return None
             post = await self._direct(code, http)
             if post is not None:
                 return post
@@ -184,6 +204,22 @@ class _Borrowed:
 
     async def __aexit__(self, *exc) -> None:
         return None
+
+
+async def _follow(http: httpx.AsyncClient, token: str) -> str | None:
+    """The code of the post a share link leads to, or None. Instagram redirects a plain client
+    to the post (a browser's User-Agent gets a page instead); the page itself is not read."""
+    try:
+        async with http.stream("GET", f"https://www.instagram.com/share/{token}/",
+                               follow_redirects=True) as r:
+            m = LINK.search(str(r.url))
+    except httpx.HTTPError as e:
+        log.info("instagram: a share link could not be followed (%s)", type(e).__name__)
+        return None
+    if m is None or m.group(1):
+        log.info("instagram: a share link led to no post")
+        return None
+    return m.group(2)
 
 
 def _kind(content_type: str) -> Kind | None:

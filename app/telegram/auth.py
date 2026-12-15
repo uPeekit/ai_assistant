@@ -160,12 +160,19 @@ class _MediaGate(filters.MessageFilter):
             return False
         if message.from_user is None or message.sender_chat is not None:
             return False
-        if not instagram.codes(message.text or ""):
+        text = message.text or ""
+        if not instagram.codes(text):
+            if instagram.unknown(text) and self._may(chat.id):
+                # Ids only, never the link: it is someone's message.
+                log.info("instagram: a link of no known shape (chat %s)", chat.id)
             return False
-        scope = self._chats.get(chat.id)
-        if scope is None or not scope.may("media"):
+        if not self._may(chat.id):
             return False
         return not addressed(message, self._names())
+
+    def _may(self, chat_id: int) -> bool:
+        scope = self._chats.get(chat_id)
+        return scope is not None and scope.may("media")
 
 
 def media_filter(chats: Chats | None,

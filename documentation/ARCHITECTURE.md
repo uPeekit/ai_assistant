@@ -794,7 +794,10 @@ file. No undo, nothing deleted. The morning digest adds «📦 В архив: N�
 `media` right, a message with an Instagram post link that is *not* addressed to the bot gets
 the post back as a reply: a video, a photo, or an album of a carousel — the media alone, or with
 the post's text under it (the first item of an album) while the `insta_captions` switch is on. Its own handler group and `block=False`, so a download never holds up the
-conversation. yt-dlp asks Instagram first (no login, no ffmpeg: a progressive format); when
+conversation. The app's share link (`/share/<token>`, `/share/reel/<token>`) carries no post
+code: Instagram's redirect is followed to the post first (headers only). A link to Instagram of
+no known shape (a story, a profile) is not fetched but leaves one INFO line with the chat's id,
+so a skipped link is seen in the log. yt-dlp asks Instagram first (no login, no ffmpeg: a progressive format); when
 Instagram refuses, `INSTAGRAM_MIRRORS` are tried in order — URL templates, `{n}` for a numbered
 carousel item (a repeated file ends it). Nothing fetched, or Telegram refusing the upload
 (50 MB a video, 10 MB a photo): nothing is said in the chat, one INFO line in the log. In an
