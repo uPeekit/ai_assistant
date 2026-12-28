@@ -41,6 +41,12 @@ documents). `cases.yaml` there holds the cases:
       then: add the address Mahtra 10 to that reminder   # judged on this one's reply
       expect: {contains: ["Mahtra 10"], reminders: 1}
 
+    - id: owner-sees-club-reminders    # reminders already set before the turn, in any chat
+      text: which reminders are there?
+      pending:
+        - {chat: -100123, text: writing checkpoint, due: "2027-01-10T09:00", repeat: every year}
+      expect: {contains: [writing checkpoint]}
+
     - id: report-still-running        # a watched folder's file: reported now, or waiting?
       kind: folder
       files: [2026-10-21_1300.md]      # under data/eval/regressions/files/
@@ -60,6 +66,7 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import anthropic
 import yaml
@@ -229,6 +236,13 @@ async def _turn(case: dict, models: Models, work: Path, copies: Path,
         askers._remember(user, str(name))
     google = GoogleSources(ReplayClient(calls), Sources(HOME / "sources.json"), copies)
     store = ReminderStore(db)
+    for was in case.get("pending") or []:
+        # A reminder set before the turn: "owner" or a group's id, local wall-clock time.
+        where = was.get("chat", "owner")
+        due = datetime.fromisoformat(str(was["due"])).replace(tzinfo=ZoneInfo(models.zone))
+        store.add(OWNER_ID if where == "owner" else int(where), OWNER_ID, str(was["text"]),
+                  due, repeat=str(was.get("repeat", "")))
+    chats = Chats(HOME / "chats.json")
     base = pipe = VaultPipeline(
         index, VaultWriter(index, now=lambda: now),
         StagedFiler.claude(models.key, models.reader, lookup_model=models.strong),
@@ -236,9 +250,10 @@ async def _turn(case: dict, models: Models, work: Path, copies: Path,
         answerer=VaultAnswerer.claude(models.key, models.answerer,
                                       second_model=models.strong),
         reminders=store, zone=models.zone, google=google, askers=askers,
-        planner=VaultPlanner.claude(models.key, models.reader, models.strong))
+        planner=VaultPlanner.claude(models.key, models.reader, models.strong),
+        chat_title=chats.title)
     if group:
-        scope = Chats(HOME / "chats.json").get(int(case["chat"]))
+        scope = chats.get(int(case["chat"]))
         if scope is None:
             raise SystemExit(f"{case['id']}: chat {case['chat']} is not in chats.json")
         pipe = pipe.scoped(scope)

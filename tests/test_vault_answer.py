@@ -146,6 +146,40 @@ async def test_the_reply_is_the_answer(index):
     assert turn.writes == [] and turn.prompt_tokens >= 1000
 
 
+async def test_a_question_is_answered_from_every_chats_reminders_too(index, tmp_path):
+    """«Когда писательские чекпоинты в кнубе?» in the owner's private chat: the dates are in
+    the club's reminders, not in any note, and the answerer was never shown them."""
+    from datetime import datetime as dt
+    from zoneinfo import ZoneInfo
+
+    from app.audit.store import AuditStore
+    from app.chats import ChatRef
+    from app.reminders.store import ReminderStore
+
+    db = tmp_path / "bot.sqlite"
+    audit = AuditStore(db)
+    audit.migrate()
+    audit.close()
+    store = ReminderStore(db)
+    store.add(-100, 1, "приближается писательский чекпоинт",
+              dt(2027, 1, 10, 9, 0, tzinfo=ZoneInfo("Europe/Athens")), repeat="every year")
+    ask = Ask({"answer": "10 января.", "sources": [], "more": []})
+    claude = FakeAnthropic({"actions": [{"action": "search", "text": "чекпоинты"}]})
+    p = VaultPipeline(index, VaultWriter(index, now=lambda: NOW),
+                      Filer("", "m", client=claude), None, now=lambda: NOW,
+                      answerer=VaultAnswerer(ask, "haiku"), reminders=store,
+                      zone="Europe/Athens", chat_title={-100: "кнуб"}.get)
+    try:
+        await p.handle("когда писательские чекпоинты в кнубе?",
+                       chat=ChatRef(chat_id=42, user_id=1, owner=True))
+    finally:
+        store.close()
+    [content] = ask.shown
+    assert P.H_ANSWER_REMINDERS in content
+    line = next(ln for ln in content.splitlines() if "чекпоинт" in ln)
+    assert "кнуб" in line and "10.01.2027" in line
+
+
 async def test_when_the_answer_fails_the_reply_is_what_the_search_found(index):
     turn = await pipe(index, Ask(FilerError("down"))).handle("что я решил про ремонт?")
     line = turn.reply_line()

@@ -139,6 +139,12 @@ class Chats:
         # an empty tag would write "#" tasks into the owner's list and match stray "#" lines.
         return scope if scope.full or scope.tag else None
 
+    def title(self, chat_id: int) -> str:
+        """The chat's name on the admin page, switched on or not; "" for a chat not listed."""
+        self.reload()
+        scope = self._chats.get(chat_id)
+        return scope.title if scope is not None else ""
+
     def all(self) -> dict:
         self.reload()
         return {"chats": [_dump(s) for s in self._chats.values()],

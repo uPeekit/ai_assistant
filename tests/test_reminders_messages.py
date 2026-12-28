@@ -54,10 +54,10 @@ def setup(tmp_path):
     store.close()
 
 
-def pipe(index, store, script) -> VaultPipeline:
+def pipe(index, store, script, **kw) -> VaultPipeline:
     return VaultPipeline(index, VaultWriter(index, now=lambda: NOW),
                          StagedFiler(script, "haiku"), now=lambda: NOW, reminders=store,
-                         zone="Europe/Athens")
+                         zone="Europe/Athens", **kw)
 
 
 def add(text, due="", time="", repeat="") -> Script:
@@ -143,6 +143,61 @@ async def test_in_a_group_a_member_cancels_only_their_own(setup):
     assert turn.reply_line() == texts.SCOPE_NOT_YOURS and len(store.pending(-100)) == 1
 
 
+CLUB = ChatScope(chat_id=-100, rights=frozenset({"remind"}), tag="клуб", folder="Клуб")
+TITLES = {-100: "кнуб"}.get
+
+
+def list_script() -> Script:
+    return Script(INTENT_PROMPT={"intent": "remind"},
+                  REMIND_PROMPT={"op": "list", "items": [], "target": "none"})
+
+
+async def test_the_owners_private_chat_lists_every_chats_reminders_with_the_chats_name(setup):
+    """The owner's private chat is master of all: «какие есть напоминания» there listed only
+    the private chat's own, and the club's «писательский чекпоинт» could not be found."""
+    index, store = setup
+    store.add(42, 1, "купить хлеб", local(2026, 10, 16, 9, 0))
+    store.add(-100, 1, "приближается писательский чекпоинт", local(2027, 1, 10, 9, 0),
+              repeat="every year")
+    script = list_script()
+    listed = (await pipe(index, store, script, chat_title=TITLES).handle(
+        "какие вообще есть напоминания", chat=ME)).reply_line()
+    assert "купить хлеб" in listed and "приближается писательский чекпоинт" in listed
+    club_line = next(ln for ln in listed.splitlines() if "чекпоинт" in ln)
+    assert "кнуб" in club_line  # another chat's reminder says whose it is
+    assert "кнуб" not in next(ln for ln in listed.splitlines() if "хлеб" in ln)
+    # The remind stage is shown them too, so «отмени чекпоинт кнуба» can name it.
+    assert "чекпоинт" in script.shown[-1] and "кнуб" in script.shown[-1]
+
+
+async def test_a_group_still_sees_only_its_own_reminders(setup):
+    index, store = setup
+    store.add(42, 1, "купить хлеб", local(2026, 10, 16, 9, 0))
+    store.add(-100, 1, "печенье", local(2026, 10, 16, 9, 0))
+    member = ChatRef(chat_id=-100, user_id=501, owner=False)
+    script = list_script()
+    listed = (await pipe(index, store, script, chat_title=TITLES).scoped(CLUB).handle(
+        "какие напоминания", chat=member)).reply_line()
+    assert "печенье" in listed and "хлеб" not in listed and "хлеб" not in script.shown[-1]
+    # The owner writing in the group is still in the group: its own reminders only.
+    owner_there = ChatRef(chat_id=-100, user_id=1, owner=True)
+    listed = (await pipe(index, store, list_script(), chat_title=TITLES).scoped(CLUB).handle(
+        "какие напоминания", chat=owner_there)).reply_line()
+    assert "печенье" in listed and "хлеб" not in listed
+
+
+async def test_the_owner_cancels_a_groups_reminder_from_the_private_chat(setup):
+    index, store = setup
+    store.add(42, 1, "купить хлеб", local(2026, 10, 16, 9, 0))
+    store.add(-100, 501, "печенье", local(2026, 10, 17, 9, 0))
+    script = Script(INTENT_PROMPT={"intent": "remind"},
+                    REMIND_PROMPT={"op": "cancel", "items": [], "target": "r2"})
+    turn = await pipe(index, store, script, chat_title=TITLES).handle(
+        "отмени печенье в кнубе", chat=ME)
+    assert turn.reply_line() == texts.REMIND_CANCELLED.format(text="печенье")
+    assert store.pending(-100) == [] and len(store.pending(42)) == 1
+
+
 async def test_a_group_without_the_right_cannot_set_one(setup):
     index, store = setup
     scope = ChatScope(chat_id=-100, rights=frozenset({"ask", "tasks"}), tag="клуб",
@@ -188,6 +243,18 @@ async def test_a_question_about_reminders_is_the_remind_stages(setup):
                     REMIND_PROMPT={"op": "list", "items": [], "target": "none"})
     turn = await pipe(index, store, script).handle("какие у меня напоминания?", chat=ME)
     assert turn.reply_line().startswith(texts.REMIND_LIST)
+
+
+async def test_an_unclear_message_about_reminders_is_the_remind_stages_too(setup):
+    """«не в выводах, а напоминания в контексте чата кнуба» was read as unclear 2 times in 7
+    and filed into the inbox; a message about reminders is the remind stage's to read."""
+    index, store = setup
+    store.add(-100, 1, "приближается писательский чекпоинт", local(2027, 1, 10, 9, 0))
+    script = Script(INTENT_PROMPT={"intent": "unclear"},
+                    REMIND_PROMPT={"op": "list", "items": [], "target": "none"})
+    turn = await pipe(index, store, script, chat_title=TITLES).handle(
+        "не в выводах, а напоминания в контексте чата кнуба", chat=ME)
+    assert turn.reply_line().startswith(texts.REMIND_LIST) and turn.writes == []
 
 
 async def test_about_is_not_part_of_what_to_remind(setup):

@@ -481,8 +481,14 @@ Telegram; в записях он может быть под другой фор�
 NO_KEYS_RULE = ("Ключи (n1, g1 …) — только для sources и more: в answer их не упоминай. Нужная "
                 "часть дана только названием — запроси её в more, а не пиши, что она не "
                 "загружена.")
+# «когда писательские чекпоинты в кнубе?»: the dates were only in the club's reminders.
+H_ANSWER_REMINDERS = "Напоминания, которые бот пришлёт"
+REMINDERS_RULE = (f"Если дан раздел «{H_ANSWER_REMINDERS}» — это тоже записи пользователя: "
+                  "когда — о чём; «в чате …» — напоминание поставлено в том чате. Вопрос о "
+                  "том, когда что-то будет, отвечай и по ним — это notes, sources пусто, "
+                  "если ответ только из напоминаний.")
 ANSWER_PROMPT += "\n\n".join(("", NEXT_DATES_RULE, LIST_DETAILS_RULE, KEEP_LINES_RULE,
-                               ROW_COUNT_RULE, NO_KEYS_RULE))
+                               ROW_COUNT_RULE, NO_KEYS_RULE, REMINDERS_RULE))
 H_ORIGINAL = "Исходное сообщение"
 
 
