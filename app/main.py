@@ -213,7 +213,8 @@ def _vault_pipeline(settings: Settings, switches: Switches, tuning: Tuning,
                     health: Health, rewriter: Rewriter | None = None,
                     editor: Editor | None = None,
                     reminders: ReminderStore | None = None,
-                    google: GoogleSources | None = None) -> VaultPipeline | None:
+                    google: GoogleSources | None = None,
+                    chats: Chats | None = None) -> VaultPipeline | None:
     """The vault side, when a vault is configured and Claude is reachable."""
     key = settings.anthropic_api_key.get_secret_value()
     if not (settings.obsidian_enabled and settings.obsidian_vault and key):
@@ -261,7 +262,8 @@ def _vault_pipeline(settings: Settings, switches: Switches, tuning: Tuning,
                          # one cheap question to the light one (app/vault/planner.py).
                          planner=(VaultPlanner.claude(key, settings.filer_model,
                                                       strong or settings.rewrite_model,
-                                                      health=health) if staged else None))
+                                                      health=health) if staged else None),
+                         chat_title=chats.title if chats is not None else None)
 
 
 def _google_sources(settings: Settings, sources: Sources) -> GoogleSources | None:
@@ -555,10 +557,10 @@ def build(
     sources = Sources(settings.db_path.with_name("sources.json"))
     folders = Folders(settings.db_path.with_name("folders.json"))
     google = _google_sources(settings, sources)
-    vault = _vault_pipeline(settings, switches, tuning, health, rewriter, editor,
-                            reminders=reminder_store, google=google)
     # Group chats with their own scope, edited on the admin page (app/chats.py).
     chats = Chats(settings.db_path.with_name("chats.json"))
+    vault = _vault_pipeline(settings, switches, tuning, health, rewriter, editor,
+                            reminders=reminder_store, google=google, chats=chats)
     # Each chat's recent exchanges, for follow-ups and "save this" (app/conversation/memory.py),
     # and the recent unaddressed messages of listed groups, in memory only.
     memory = ChatMemory(settings.db_path)

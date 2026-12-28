@@ -543,9 +543,11 @@ class _Run:
         except BaseException:
             target_task.cancel()
             raise
-        if intent == "ask" and any(w.startswith(c) for w in _WORD.findall(
+        if intent in ("ask", "unclear") and any(w.startswith(c) for w in _WORD.findall(
                 self.message.casefold()) for c in texts.VAULT_REMIND_CUES):
-            # Asked about reminders: the notes do not hold them, the remind stage does.
+            # Asked about reminders: the notes do not hold them, the remind stage does. Nor
+            # does the inbox: a message about reminders the intent call could not place
+            # (2 in 7 for one about the club's) is still the remind stage's to read.
             intent = "remind"
         self.trail.append(intent or "?")
         if intent == "add" or intent not in INTENTS:

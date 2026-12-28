@@ -294,6 +294,9 @@ REMIND_PAST = "⏰ Это время уже прошло: {when}. Напишит
 REMIND_NONE = "⏰ Напоминаний нет."
 REMIND_LIST = "⏰ Напоминания:"
 REMIND_ITEM = "• {when} — {text}"
+# Another chat's reminder, as the owner's private chat lists it.
+REMIND_IN_CHAT = " (в чате «{chat}»)"
+REMIND_CHAT_UNNAMED = "группа {chat_id}"
 REMIND_CANCELLED = "⏰ Отменил: {text}"
 REMIND_NOT_FOUND = "⏰ Не нашёл такого напоминания."
 FIX_REMINDER_PAST = "⏰ Напоминание не перенёс — {when} уже прошло: {text}"

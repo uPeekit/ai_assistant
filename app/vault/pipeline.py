@@ -277,8 +277,12 @@ class VaultPipeline:
                  date_props: Callable[[], tuple[str, ...]] | None = None,
                  askers: Askers | None = None,
                  planner: VaultPlanner | None = None, banter: Banter | None = None,
-                 kept: cleanup.Kept | None = None, archive_log: Path | None = None) -> None:
+                 kept: cleanup.Kept | None = None, archive_log: Path | None = None,
+                 chat_title: Callable[[int], str | None] | None = None) -> None:
         self._index = index
+        # A chat's name (the admin page's chat list), for another chat's reminder listed in the
+        # owner's private chat.
+        self._chat_title = chat_title or (lambda _chat_id: None)
         self._writer = writer
         # The whole vault and its writer. A group chat's turn (`scoped`) swaps `_index` and
         # `_writer` for its narrowed view; these stay what they are.
@@ -330,14 +334,27 @@ class VaultPipeline:
         return now if now.tzinfo is not None else now.astimezone()
 
     def _pending(self, chat: ChatRef | None) -> list[Reminder]:
+        """The reminders a turn sees: a group its own; the owner's private chat, master of
+        all, every chat's — listed, answered from, and cancelled there too."""
         if self._reminders is None or chat is None:
             return []
+        if chat.owner and chat.chat_id > 0:
+            return self._reminders.pending()
         return self._reminders.pending(chat.chat_id)
 
-    def _listed(self, reminder: Reminder) -> str:
+    def _whose(self, reminder: Reminder, chat: ChatRef | None) -> str:
+        """texts.REMIND_IN_CHAT for a reminder set in another chat than this one; "" for its own."""
+        if chat is None or reminder.chat_id == chat.chat_id:
+            return ""
+        title = self._chat_title(reminder.chat_id) or \
+            texts.REMIND_CHAT_UNNAMED.format(chat_id=reminder.chat_id)
+        return texts.REMIND_IN_CHAT.format(chat=title)
+
+    def _listed(self, reminder: Reminder, chat: ChatRef | None) -> str:
         now = self._local()
         moment = reminder.due_at.astimezone(now.tzinfo)
-        return f"{timing.label(moment, reminder.repeat, now.date())}: {reminder.text}"
+        return (f"{timing.label(moment, reminder.repeat, now.date())}: {reminder.text}"
+                f"{self._whose(reminder, chat)}")
 
     def cancel_reminders(self, ids: list[int]) -> None:
         """Undo of a turn that set reminders."""
@@ -466,7 +483,8 @@ class VaultPipeline:
                 lines.append("\n".join([texts.REMIND_LIST, *(
                     texts.REMIND_ITEM.format(
                         when=timing.label(r.due_at.astimezone(now.tzinfo), r.repeat,
-                                          now.date()), text=r.text) for r in pending)])
+                                          now.date()), text=r.text) + self._whose(r, chat)
+                    for r in pending)])
                              if pending else texts.REMIND_NONE)
                 continue
             if action.action == "reminder_cancel":
@@ -590,7 +608,7 @@ class VaultPipeline:
             ctx = replace(context(self._index, message, self._now()), links=tuple(links))
             pending = await asyncio.to_thread(self._pending, chat)
             ctx = replace(ctx, inputs=inputs, source=source, facts=facts,
-                          reminders=tuple(self._listed(r) for r in pending),
+                          reminders=tuple(self._listed(r, chat) for r in pending),
                           now_time=self._local().strftime("%H:%M"), history=history,
                           answers=tuple(answers), pointed=tuple(pointed),
                           web_words=tuple(self._web_words()))
@@ -741,8 +759,11 @@ class VaultPipeline:
                    if w.kind == "update" and w.undo is not None and w.undo.action
                    and w.undo.action.get("task") and any(
                        w.undo.action.get(k) for k in ("words", "due", "time"))]
-        if changed and pending:
-            carried = await asyncio.to_thread(self._carried, changed, pending, turn)
+        # A task takes along only the reminders of the chat it was changed in: the owner's
+        # private chat sees every chat's, but the club's reminder is not one of its tasks'.
+        own = [r for r in pending if chat is not None and r.chat_id == chat.chat_id]
+        if changed and own:
+            carried = await asyncio.to_thread(self._carried, changed, own, turn)
             if carried:
                 said = "\n".join(carried)
                 turn.answer = f"{turn.answer}\n{said}".strip() if turn.answer else said
@@ -1167,10 +1188,15 @@ class VaultPipeline:
             # line, a model still asked them again.
             asked = P.ASKER_IN_QUESTION.format(question=question, known=P.names(known)) \
                 if known else question
+            # What the bot will remind of, the owner's private chat every chat's: "when are
+            # the club's writing checkpoints?" is answered by its reminders, not by a note.
+            pending = await asyncio.to_thread(self._pending, chat)
             found = await self._answerer.answer(asked, hits, self._index, today,
                                                 history=history, google=google,
                                                 asker=self._asker(chat), inputs=inputs,
-                                                about_records=about_records)
+                                                about_records=about_records,
+                                                reminders="\n".join(
+                                                    self._listed(r, chat) for r in pending))
         except FilerError as e:
             log.warning("vault answer failed (%s); listing what was found", e)
             return ""

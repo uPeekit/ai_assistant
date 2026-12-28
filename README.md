@@ -38,6 +38,9 @@ phrasing:
   words.
 - **"на завтра допиши адрес Садовая 10, на вторник — Лесная 28"**, **"перенеси просмотр на
   18:00"** → those tasks get the new words, date or time, and their reminders follow.
+- **"какие есть напоминания?"**, **"когда чекпоинты в клубе?"** → in your private chat, every
+  chat's pending reminders, a group's marked with its name; you may cancel any of them there. A
+  group sees only its own.
 - **"в заметке про стенку оставь один подход"**, **"убери второй вариант"**, **"перенеси раздел про
   маты в заметку Спорт"** → changes that place in the note. Moved lines are copied word for word,
   and a rewritten note's old version stays in the vault's `.trash`.
